@@ -12,8 +12,20 @@ const DELIVERY_HOSTS = [
   'ubereats.com', 'doordash.com', 'menulog.com.au', 'deliveroo.com',
   'grubhub.com', 'opentable.com',
 ];
-const ADDRESS_PATTERN = /\d+\s+[A-Za-z0-9\s.,'-]+(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Dr|Drive|Ln|Lane|Way|Hwy|Pde|Parade|Pl|Place|Ct|Court|VIC|NSW|QLD|WA|SA|TAS|ACT|NT|Australia)\b.*/i;
+const ADDRESS_PATTERN = /\d+\s+[A-Za-z0-9\s.,'-]+(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Dr|Drive|Ln|Lane|Way|Hwy|Pde|Parade|Pl|Place|Ct|Court|VIC|NSW|QLD|WA|SA|TAS|ACT|NT|Australia|Bangladesh|Bazar|Bazaar|Sadar|Sector|Block)\b.*/i;
 const PLUS_CODE_PATTERN = /\b[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}\b(?:[ \t]+[^\r\n]*)?/i;
+
+const BD_MOBILE_PATTERN = /(?<![\w$])(?:(?:\+|00)?\s?880[\s.-]*(?:\(0\)[\s.-]*)?|0)1[3-9]\d{2}[\s.-]*\d{6}(?!\d)/g;
+const BD_LANDLINE_PATTERN = /(?<![\w$])(?:(?:\+|00)?\s?880[\s.-]*(?:\(0\)[\s.-]*)?|0)[2-9]\d{0,3}[\s.-]+\d{5,8}(?!\d)/g;
+const BD_PLACES = /bangladesh|dhaka|chattogram|chittagong|rangpur|rajshahi|khulna|sylhet|barisal|barishal|mymensingh|comilla|cumilla|gazipur|narayanganj|bogura|bogra|dinajpur|cox'?s bazar|jessore|jashore|savar|tangail|\u09ac\u09be\u0982\u09b2\u09be\u09a6\u09c7\u09b6|\u09b0\u0982\u09aa\u09c1\u09b0|\u09a2\u09be\u0995\u09be/i;
+
+function isBangladeshQuery(query) {
+  return BD_PLACES.test(String(query || ''));
+}
+
+function toAsciiDigits(value) {
+  return String(value || '').replace(/[\u09e6-\u09ef]/g, ch => String(ch.charCodeAt(0) - 0x09e6));
+}
 
 function throwIfAborted(signal) {
   if (signal?.aborted) {
@@ -113,16 +125,40 @@ function extractAddressFromRows(rows) {
   return '';
 }
 
+function findBangladeshPhone(value, pattern) {
+  for (const candidate of value.match(pattern) || []) {
+    let digits = candidate.replace(/\D/g, '').replace(/^00/, '');
+    if (digits.startsWith('880')) digits = digits.slice(3);
+    digits = digits.replace(/^0/, '');
+    if (digits.length >= 7 && digits.length <= 10) return candidate.trim();
+  }
+  return '';
+}
+
 function extractPhoneFromRows(rows, address = '') {
+  const cleaned = [];
   for (const row of rows || []) {
-    const value = String(row || '').replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const value = toAsciiDigits(row).replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!value || value.includes('$') || (address && normalizeText(value) === normalizeText(address)) ||
         ADDRESS_PATTERN.test(value)) continue;
+    cleaned.push(value);
+  }
+  // Bangladeshi mobiles (01XXX-XXXXXX, +880 1XXX-XXXXXX) are often unspaced.
+  for (const value of cleaned) {
+    const found = findBangladeshPhone(value, BD_MOBILE_PATTERN);
+    if (found) return found;
+  }
+  for (const value of cleaned) {
     const candidates = value.match(/(?<![\w$])(?:\+\s?\d{1,3}(?:\s*\(0\))?[\s.-]*)?(?:\(?0\d{1,4}\)?[\s.-]*)?\d{1,4}(?:[\s.-]+\d{2,4}){1,2}(?!\d)/g) || [];
     for (const candidate of candidates) {
       const digits = candidate.replace(/\D/g, '');
       if (digits.length >= 8 && digits.length <= 15) return candidate.trim();
     }
+  }
+  // Bangladeshi landlines with area code, e.g. 0521-62345 or +880 2-9876543.
+  for (const value of cleaned) {
+    const found = findBangladeshPhone(value, BD_LANDLINE_PATTERN);
+    if (found) return found;
   }
   return '';
 }
@@ -195,10 +231,11 @@ async function scrapeGoogleMaps(query, limit, onProgress = () => {}, { signal } 
   const target = Math.max(1, Math.min(200, Number(limit) || 20));
   throwIfAborted(signal);
   const browser = await chromium.launch({ headless: true });
+  const bangladesh = isBangladeshQuery(query);
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
-    locale: 'en-AU',
-    timezoneId: 'Australia/Melbourne',
+    locale: bangladesh ? 'en-BD' : 'en-AU',
+    timezoneId: bangladesh ? 'Asia/Dhaka' : 'Australia/Melbourne',
     userAgent: USER_AGENT,
   });
   const page = await context.newPage();
@@ -379,7 +416,7 @@ async function scrapeGoogleMaps(query, limit, onProgress = () => {}, { signal } 
         const address = stripPrefix(firstText(['[data-item-id="address"]']), 'Address') ||
           stripPrefix(firstLabel(['button[data-item-id="address"]']), 'Address') ||
           stripPrefix(firstLabel(['[aria-label^="Address:"]']), 'Address') ||
-          rows.find(row => /\d+\s+[A-Za-z0-9\s.,'-]+(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Dr|Drive|Ln|Lane|Way|Hwy|Pde|Parade|Pl|Place|Ct|Court|VIC|NSW|QLD|WA|SA|TAS|ACT|NT|Australia)\b/i.test(row)) ||
+          rows.find(row => /\d+\s+[A-Za-z0-9\s.,'-]+(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Dr|Drive|Ln|Lane|Way|Hwy|Pde|Parade|Pl|Place|Ct|Court|VIC|NSW|QLD|WA|SA|TAS|ACT|NT|Australia|Bangladesh|Bazar|Bazaar|Sadar|Sector|Block)\b/i.test(row)) ||
           '';
         const phoneNodes = [...document.querySelectorAll(
           '[data-item-id^="phone:tel:"],a[href^="tel:" i],[aria-label^="Phone:" i],button[aria-label*="phone" i]'
@@ -809,6 +846,7 @@ module.exports = {
   decodeCloudflareEmail,
   extractAddressFromRows,
   extractPhoneFromRows,
+  isBangladeshQuery,
   extractPlusCodeFromRows,
   getInternalPageUrls,
   getSitemapLocations,

@@ -11,6 +11,7 @@ const {
   extractAddressFromRows,
   extractEmailsFromHtml,
   extractPhoneFromRows,
+  isBangladeshQuery,
   extractPlusCodeFromRows,
   getInternalPageUrls,
   getSitemapLocations,
@@ -191,4 +192,17 @@ test('identifies slow website requests so they do not get a redundant browser re
   assert.equal(isTimeoutError({ code: 'ECONNABORTED', message: 'timeout of 4000ms exceeded' }), true);
   assert.equal(isTimeoutError({ code: 'ETIMEDOUT', message: 'socket timeout' }), true);
   assert.equal(isTimeoutError({ code: 'ERR_BAD_RESPONSE', message: 'Request failed with status code 403' }), false);
+});
+
+test('extracts Bangladeshi mobile and landline numbers', () => {
+  assert.equal(extractPhoneFromRows(['Phone: 01712-345678']), '01712-345678');
+  assert.equal(extractPhoneFromRows(['01712345678']), '01712345678');
+  assert.equal(extractPhoneFromRows(['Phone: +880 1712-345678']), '+880 1712-345678');
+  assert.equal(extractPhoneFromRows(['Station Road, Rangpur 5400', 'Phone: 0521-62345'], 'Station Road, Rangpur 5400'), '0521-62345');
+  assert.equal(extractPhoneFromRows(['\u09e6\u09e7\u09ed\u09e7\u09e8\u09e9\u09ea\u09eb\u09ec\u09ed\u09ee']), '01712345678');
+});
+
+test('detects Bangladeshi search queries', () => {
+  assert.equal(isBangladeshQuery('restaurants in rangpur'), true);
+  assert.equal(isBangladeshQuery('cafe abbotsford australia'), false);
 });
